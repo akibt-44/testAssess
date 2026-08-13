@@ -1,12 +1,20 @@
 const express = require('express');
-const mongoose = require('mongoose');
+const { pool } = require('../config/db');
 
 const router = express.Router();
 
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
+  let dbStatus = 'disconnected';
+  try {
+    await pool.query('SELECT 1');
+    dbStatus = 'connected';
+  } catch {
+    dbStatus = 'disconnected';
+  }
+
   res.json({
     status: 'ok',
-    db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+    db: dbStatus,
     uptimeSeconds: process.uptime(),
   });
 });

@@ -1,0 +1,59 @@
+# Dev/staging convenience only — production should use a managed Postgres
+# instance (see infra/terraform/main.tf's aws_db_instance) rather than this
+# in-cluster StatefulSet.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: testassess-postgres
+spec:
+  serviceName: testassess-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: testassess-postgres
+  template:
+    metadata:
+      labels:
+        app: testassess-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          envFrom:
+            - secretRef:
+                name: testassess-postgres-secrets
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init-schema
+              mountPath: /docker-entrypoint-initdb.d
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "testassess"]
+            initialDelaySeconds: 10
+      volumes:
+        - name: init-schema
+          configMap:
+            name: testassess-postgres-init
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: testassess-postgres
+spec:
+  selector:
+    app: testassess-postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+  clusterIP: None

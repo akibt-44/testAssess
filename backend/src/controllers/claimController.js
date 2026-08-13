@@ -1,7 +1,7 @@
 const fs = require('fs');
 const FormData = require('form-data');
 const axios = require('axios');
-const Claim = require('../models/Claim');
+const claimsRepository = require('../repositories/claimsRepository');
 const env = require('../config/env');
 const logger = require('../utils/logger');
 
@@ -10,12 +10,20 @@ const extractionClient = axios.create({
   timeout: 30000,
 });
 
+const KNOWN_FIELDS = ['policyNumber', 'claimantName', 'dateOfLoss', 'claimAmount', 'incidentSummary'];
+
 function generateClaimId() {
   const year = new Date().getFullYear();
   const seq = Math.floor(100000 + Math.random() * 900000);
   return `CLM-${year}-${seq}`;
 }
 
+// Upload is synchronous end-to-end: the client sees a single request that
+// returns once extraction has run, so the UI can show the extracted fields
+// immediately next to the uploaded document rather than polling for status.
+// The row is persisted as soon as the file lands (status: draft) so nothing
+// is lost if extraction fails partway through; it only becomes a permanent,
+// confirmed record once the user reviews and submits it (see confirmClaim).
 async function uploadClaim(req, res, next) {
   if (!req.file) {
     return res.status(400).json({ error: 'No file uploaded (field name: "document")' });
@@ -23,33 +31,13 @@ async function uploadClaim(req, res, next) {
 
   const claimId = generateClaimId();
 
-  const claim = await Claim.create({
+  let claim = await claimsRepository.createDraftClaim({
     claimId,
-    sourceFile: {
-      originalName: req.file.originalname,
-      storedPath: req.file.path,
-      mimeType: req.file.mimetype,
-    },
-    status: 'uploaded',
+    originalName: req.file.originalname,
+    storedPath: req.file.path,
+    mimeType: req.file.mimetype,
     uploadedBy: req.user?.sub || 'anonymous',
   });
-
-  // Extraction happens out-of-band so the upload call returns quickly; the
-  // client polls GET /api/claims/:claimId for status.
-  runExtraction(claim).catch((err) => {
-    logger.error({ err, claimId }, 'Extraction pipeline failed');
-  });
-
-  return res.status(202).json({
-    claimId: claim.claimId,
-    status: claim.status,
-    message: 'Upload accepted, extraction in progress',
-  });
-}
-
-async function runExtraction(claim) {
-  claim.status = 'extracting';
-  await claim.save();
 
   try {
     const form = new FormData();
@@ -62,22 +50,23 @@ async function runExtraction(claim) {
       headers: form.getHeaders(),
     });
 
-    claim.extractedText = data.text || '';
-    claim.fields = normalizeFields(data.fields || {});
-    claim.sourceFile.pages = data.pages || 1;
-    claim.status = 'extracted';
+    claim = await claimsRepository.saveExtractionResult(claimId, {
+      extractedText: data.text || '',
+      fields: normalizeFields(data.fields || {}),
+      pages: data.pages || 1,
+    });
   } catch (err) {
-    claim.status = 'extraction_failed';
-    claim.extractionError = err.message;
+    logger.error({ err, claimId }, 'Extraction failed');
+    claim = await claimsRepository.saveExtractionFailure(claimId, err.message);
   }
 
-  await claim.save();
+  const status = claim.status === 'extraction_failed' ? 422 : 200;
+  return res.status(status).json(claim);
 }
 
 // Defensive normalization: the extraction service is a separate,
 // independently-deployed component — never trust its response shape blindly.
 function normalizeFields(rawFields) {
-  const KNOWN_FIELDS = ['policyNumber', 'claimantName', 'dateOfLoss', 'claimAmount', 'incidentSummary'];
   const normalized = {};
 
   for (const key of KNOWN_FIELDS) {
@@ -97,8 +86,36 @@ function clamp(n, min, max) {
   return Math.min(Math.max(n, min), max);
 }
 
+// User-reviewed/edited fields, submitted from the UI's confirm step. This is
+// the point at which a claim becomes a permanent record — draft/extracted
+// rows are working state, not the source of truth.
+async function confirmClaim(req, res, next) {
+  const existing = await claimsRepository.getClaimById(req.params.claimId);
+  if (!existing) {
+    return res.status(404).json({ error: 'Claim not found' });
+  }
+  if (existing.status === 'submitted') {
+    return res.status(409).json({ error: 'Claim was already submitted' });
+  }
+
+  const confirmedFields = {};
+  for (const key of KNOWN_FIELDS) {
+    const incoming = req.body?.fields?.[key];
+    if (incoming && 'value' in incoming) {
+      confirmedFields[key] = { value: incoming.value, edited: incoming.value !== existing.fields?.[key]?.value };
+    }
+  }
+
+  const claim = await claimsRepository.confirmClaim(req.params.claimId, {
+    confirmedFields,
+    confirmedBy: req.user?.sub || 'anonymous',
+  });
+
+  return res.json(claim);
+}
+
 async function getClaim(req, res, next) {
-  const claim = await Claim.findOne({ claimId: req.params.claimId }).lean();
+  const claim = await claimsRepository.getClaimById(req.params.claimId);
   if (!claim) {
     return res.status(404).json({ error: 'Claim not found' });
   }
@@ -108,17 +125,10 @@ async function getClaim(req, res, next) {
 async function listClaims(req, res, next) {
   const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
   const limit = Math.min(parseInt(req.query.limit, 10) || 20, 100);
+  const status = req.query.status;
 
-  const [items, total] = await Promise.all([
-    Claim.find({}, { extractedText: 0 })
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean(),
-    Claim.countDocuments(),
-  ]);
-
-  return res.json({ items, total, page, limit });
+  const result = await claimsRepository.listClaims({ page, limit, status });
+  return res.json(result);
 }
 
-module.exports = { uploadClaim, getClaim, listClaims };
+module.exports = { uploadClaim, confirmClaim, getClaim, listClaims };

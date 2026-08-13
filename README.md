@@ -8,45 +8,61 @@ manually to find the claimant name, policy number, date of loss, incident
 description, and claimed amount, then re-key them into the claims system.
 This is slow and error-prone.
 
-**Goal:** build a service that lets a user upload a claim form document,
-automatically extracts and organizes the text on the page, pulls out the
-known claim fields into a structured payload, and stores that payload in a
-database — so the claims team works from a searchable record instead of a
-raw scanned file.
+**Goal:** build a service that lets a user upload a claim form document
+through a UI, watch it get scanned and organized in real time, review the
+extracted fields side-by-side with the original document, correct anything
+the extraction got wrong, and — only on explicit confirmation — persist the
+final record to the database.
 
 ## Architecture
 
 ```
-                 ┌─────────────────────┐
-   Upload        │   backend (Node/    │       ┌──────────────────────┐
-  (PDF/image) ──▶│   Express) API      │──────▶│ extraction-service     │
-                 │   POST /api/claims  │  HTTP │ (Python/FastAPI)       │
-                 │                      │◀──────│ text extraction +     │
-                 │                      │ JSON  │ field parsing          │
-                 └─────────┬────────────┘       └───────────┬────────────┘
-                           │                                  │
-                           ▼                                  │ raw text +
-                 ┌─────────────────────┐                       │ confidence
-                 │  MongoDB             │◀──────────────────────┘
-                 │  claims collection   │      normalized field payload
-                 └─────────────────────┘
+   ┌───────────────────────┐        ┌─────────────────────┐        ┌────────────────────────┐
+   │  frontend (React/Vite)│───────▶│  backend (Node/      │──────▶│  extraction-service      │
+   │  upload · review ·     │◀───────│  Express) API         │◀──────│  (Python/FastAPI)         │
+   │  confirm & submit       │  JSON  │  POST /api/claims      │ JSON  │  text extraction + OCR +   │
+   └───────────────────────┘        │  POST /:id/confirm      │       │  field parsing              │
+                                     └──────────┬────────────┘       └────────────────────────┘
+                                                │
+                                                ▼
+                                     ┌─────────────────────┐
+                                     │  PostgreSQL           │
+                                     │  claims table          │
+                                     └─────────────────────┘
 ```
 
+- **frontend/** — React/Vite single-page app. Animated drag-and-drop upload,
+  a side-by-side view (original document next to the extracted, editable
+  fields with per-field confidence badges) while a claim is under review,
+  and an animated confirm/submit step. A running history of submitted claims
+  updates live underneath.
 - **backend/** — Node.js/Express API. Accepts the uploaded file, forwards it
-  to the extraction service, validates and normalizes the returned payload,
-  and persists the claim record (raw text + structured fields + original
-  file reference) to MongoDB.
+  to the extraction service, stores a working `draft`/`extracted` row
+  immediately (so nothing is lost if extraction fails), and only writes the
+  final `submitted` record once the user reviews and confirms it from the UI.
 - **extraction-service/** — Python/FastAPI microservice. Extracts raw text
   from PDF/image uploads (`pdfplumber` for text PDFs, `pytesseract` OCR for
   image/scanned pages) and parses known claim fields (policy number,
   claimant name, date of loss, claim amount, incident description) out of
   that text using field-specific patterns, returning a structured JSON
   payload with a per-field confidence score.
-- **infra/** — Docker Compose for local dev, Kubernetes manifests and a
-  minimal Terraform stack for a cloud deployment (app services + object
-  storage for uploaded originals + managed MongoDB).
-- **db/** — MongoDB collection schema/index definitions for the `claims`
-  collection.
+- **infra/** — Docker Compose for local dev (Postgres + extraction-service +
+  backend + frontend), Kubernetes manifests, and a minimal Terraform stack
+  for a cloud deployment (app services + object storage for uploaded
+  originals + managed RDS Postgres).
+- **db/** — PostgreSQL schema (`schema.sql`) for the `claims` table.
+
+## Claim lifecycle
+
+```
+upload ──▶ draft ──▶ extracted ──▶ (user reviews/edits in the UI) ──▶ submitted
+                  └─▶ extraction_failed (still visible, user can retry or fill fields manually)
+```
+
+Only a `submitted` claim carries `confirmedFields` — the record the claims
+team actually acts on. `fields` (the raw extraction output) is preserved
+alongside it so a reviewer can always see what the system originally read
+versus what a human confirmed.
 
 ## Claim payload shape
 
@@ -67,6 +83,7 @@ raw scanned file.
     "claimAmount":    { "value": 4250.00,        "confidence": 0.91 },
     "incidentSummary":{ "value": "Rear-end collision, parking lot", "confidence": 0.72 }
   },
+  "confirmedFields": null,
   "status": "extracted",
   "createdAt": "2026-08-13T00:00:00.000Z"
 }
@@ -75,14 +92,23 @@ raw scanned file.
 ## Running locally
 
 ```bash
-docker compose -f infra/docker-compose.yml up --build
-# backend:            http://localhost:8080
-# extraction-service:  http://localhost:8000
-# mongo:               localhost:27017
+cd infra
+cp ../backend/.env.example .env   # then set POSTGRES_PASSWORD and JWT_SECRET
+docker compose up --build
+# frontend:            http://localhost:5173
+# backend:              http://localhost:8080
+# extraction-service:    http://localhost:8000
+# postgres:              localhost:5432
 ```
+
+Without Docker: run `db/schema.sql` against a local Postgres instance, then
+`npm install && npm run dev` in `backend/`, `pip install -r requirements.txt
+&& uvicorn app:app --reload` in `extraction-service/`, and `npm install &&
+npm run dev` in `frontend/`.
 
 ## Status
 
-Initial scaffold — see `backend/`, `extraction-service/`, `infra/`, `db/`.
-Intended to be pushed to the internal GitLab remote for further build-out and
-SnapCT scanning once this scaffold is reviewed.
+Scaffold complete: backend (Postgres-backed), extraction service, and the
+review/confirm UI are all in place. Intended to be pushed to the internal
+GitLab remote for further build-out and SnapCT scanning once this scaffold
+is reviewed.

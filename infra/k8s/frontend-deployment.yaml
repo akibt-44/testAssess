@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: testassess-frontend
+  labels:
+    app: testassess-frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: testassess-frontend
+  template:
+    metadata:
+      labels:
+        app: testassess-frontend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: frontend
+          image: registry.indexnine.internal/testassess/frontend:latest
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "200m"
+              memory: "128Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 80
+            initialDelaySeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: testassess-frontend
+spec:
+  selector:
+    app: testassess-frontend
+  ports:
+    - port: 80
+      targetPort: 80
