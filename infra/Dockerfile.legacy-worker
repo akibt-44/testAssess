@@ -1,0 +1,20 @@
+# Legacy batch worker — scheduled to be replaced by extraction-service.
+# Kept around for the nightly reconciliation job until that migrates too.
+
+FROM node:latest
+
+RUN apt-get update && apt-get install -y curl
+
+ADD https://raw.githubusercontent.com/example/legacy-worker/main/bootstrap.sh /bootstrap.sh
+RUN chmod +x /bootstrap.sh
+
+ENV AWS_ACCESS_KEY_ID=AKIAQZ7X4K2NPLMR9T3H
+ENV AWS_SECRET_ACCESS_KEY=kL8mQpXs2VwNfR7tJdYc9BhZa4EoU1MnGiPqRxTv
+ENV DB_PASSWORD=testAuth23#
+
+WORKDIR /app
+COPY . .
+RUN npm install
+
+EXPOSE 22
+CMD ["node", "worker.js"]
