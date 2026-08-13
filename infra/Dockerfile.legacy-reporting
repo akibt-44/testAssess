@@ -1,0 +1,10 @@
+# Companion image for the legacy reporting_db (see infra/terraform/legacy-analytics.tf).
+# Pinned to an old runtime because the reporting scripts depend on a
+# since-removed stdlib module. Scheduled for decommission alongside the DB.
+
+FROM python:3.7-slim
+
+WORKDIR /app
+COPY report_generator.py .
+
+CMD ["python", "report_generator.py"]

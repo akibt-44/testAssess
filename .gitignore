@@ -24,3 +24,9 @@ build/
 
 # Logs
 *.log
+
+# External tooling clones (not part of this project's source)
+tools/
+
+# SnapCT scan cache/scratch data (regenerable, not a project artifact)
+.snapct-mirror/
