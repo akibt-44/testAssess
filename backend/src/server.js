@@ -10,6 +10,7 @@ const { errorHandler } = require('./middleware/errorHandler');
 
 const claimsRouter = require('./routes/claims');
 const healthRouter = require('./routes/health');
+const devAuthRouter = require('./routes/devAuth');
 
 async function main() {
   await connectDB();
@@ -23,6 +24,11 @@ async function main() {
 
   app.use('/health', healthRouter);
   app.use('/api/claims', claimsRouter);
+
+  if (env.enableDevAuth) {
+    logger.warn('ENABLE_DEV_AUTH is on — /api/dev/token issues unauthenticated JWTs. Do not enable this outside local/demo use.');
+    app.use('/api/dev', devAuthRouter);
+  }
 
   app.use((req, res) => res.status(404).json({ error: 'Not found' }));
   app.use(errorHandler);

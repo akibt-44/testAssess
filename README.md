@@ -89,22 +89,66 @@ versus what a human confirmed.
 }
 ```
 
-## Running locally
+## Running locally (Windows, PowerShell) — Docker Compose, recommended
 
-```bash
-cd infra
-cp ../backend/.env.example .env   # then set POSTGRES_PASSWORD and JWT_SECRET
+Requires [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+
+```powershell
+cd C:\SONAR\TestAssess\infra
+copy .env.example .env
+notepad .env    # set POSTGRES_PASSWORD and JWT_SECRET to anything non-empty
 docker compose up --build
-# frontend:            http://localhost:5173
-# backend:              http://localhost:8080
-# extraction-service:    http://localhost:8000
-# postgres:              localhost:5432
 ```
 
-Without Docker: run `db/schema.sql` against a local Postgres instance, then
-`npm install && npm run dev` in `backend/`, `pip install -r requirements.txt
-&& uvicorn app:app --reload` in `extraction-service/`, and `npm install &&
-npm run dev` in `frontend/`.
+Then open **http://localhost:5173** in your browser. The UI fetches a
+short-lived dev token from the backend automatically (`ENABLE_DEV_AUTH`
+defaults to on — see `backend/src/routes/devAuth.js`) so there's no login
+step for local/demo use. **Set `ENABLE_DEV_AUTH=false` before any shared or
+real deployment.**
+
+```
+frontend:            http://localhost:5173   <- open this in a browser
+backend:              http://localhost:8080
+extraction-service:    http://localhost:8000
+postgres:              localhost:5432
+```
+
+First run will take a few minutes (image builds + `npm ci` + `pip install`).
+`docker compose logs -f backend` / `frontend` / `extraction-service` if
+something doesn't come up.
+
+## Running locally without Docker
+
+Needs Node.js 20+, Python 3.12+, and a local PostgreSQL 16 instance.
+
+```powershell
+# 1. Database
+psql -U postgres -c "CREATE DATABASE testassess;"
+psql -U postgres -d testassess -f C:\SONAR\TestAssess\db\schema.sql
+
+# 2. Extraction service (needs Tesseract OCR installed and on PATH for the
+#    OCR fallback path — text-layer PDFs work without it)
+cd C:\SONAR\TestAssess\extraction-service
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn app:app --reload --port 8000
+
+# 3. Backend (new terminal)
+cd C:\SONAR\TestAssess\backend
+copy .env.example .env
+notepad .env    # set DATABASE_URL to your local Postgres, JWT_SECRET to anything
+npm install
+npm run dev
+
+# 4. Frontend (new terminal)
+cd C:\SONAR\TestAssess\frontend
+copy .env.example .env
+npm install
+npm run dev
+```
+
+Open **http://localhost:5173**.
 
 ## Status
 

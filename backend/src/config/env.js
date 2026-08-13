@@ -22,4 +22,9 @@ module.exports = {
     'image/tiff',
   ],
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  // Issues a JWT with no real login flow — exists purely so the UI is usable
+  // out of the box for local/demo runs. Defaults ON so `docker compose up`
+  // works immediately; MUST be set to "false" before any shared/real
+  // deployment (see infra/k8s/backend-deployment.yaml config notes).
+  enableDevAuth: process.env.ENABLE_DEV_AUTH !== 'false',
 };
