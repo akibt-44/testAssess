@@ -1,0 +1,38 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: testassess
+    volumes:
+      - mongo-data:/data/db
+    ports:
+      - "27017:27017"
+
+  extraction-service:
+    build:
+      context: ../extraction-service
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+
+  backend:
+    build:
+      context: ../backend
+    restart: unless-stopped
+    depends_on:
+      - mongo
+      - extraction-service
+    environment:
+      MONGO_URI: mongodb://mongo:27017/testassess
+      EXTRACTION_SERVICE_URL: http://extraction-service:8000
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in your .env before running compose}
+      PORT: 8080
+    ports:
+      - "8080:8080"
+    volumes:
+      - uploads:/app/uploads
+
+volumes:
+  mongo-data:
+  uploads:

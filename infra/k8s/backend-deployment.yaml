@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: testassess-backend
+  labels:
+    app: testassess-backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: testassess-backend
+  template:
+    metadata:
+      labels:
+        app: testassess-backend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: backend
+          image: registry.indexnine.internal/testassess/backend:latest
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - secretRef:
+                name: testassess-backend-secrets
+            - configMapRef:
+                name: testassess-backend-config
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: testassess-backend
+spec:
+  selector:
+    app: testassess-backend
+  ports:
+    - port: 80
+      targetPort: 8080
